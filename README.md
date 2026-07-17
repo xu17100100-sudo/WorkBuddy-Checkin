@@ -1,137 +1,89 @@
-# WorkBuddy 每日自动签到
+# WorkBuddy 每日领取积分最终闭环脚本
 
-> WorkBuddy "Buddy 加油站" 每日自动领取 150 积分。图像识别 + OpenCV 自动化，零配置。
+本项目以 [WorkBuddy-Checkin](https://github.com/xu17100100-sudo/WorkBuddy-Checkin) 原项目为基础，针对当前 WorkBuddy 界面重新验证并升级为每日闭环版。
 
-[![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D4)]()
+## 先说清楚运行方式
 
-## 功能
+- 脚本本身是纯本机自动化：不调用大模型、不使用浏览器、不主动访问网络，也不需要每天重新扫描或标定页面。
+- 积分领取是 WorkBuddy 的在线业务，所以 WorkBuddy 在领取时必须已登录并能联网；脚本无法在离线状态凭空领取积分。
+- 脚本使用 Windows UI Automation 找窗口和控件，窗口被移动、缩放或最小化后会先恢复并置前，不依赖固定屏幕坐标。只有 UI Automation 暂时没有账户节点时，才使用窗口相对左下角的安全兜底位置。
 
-- ✅ **每日自动签到** — 自动领取 Buddy 加油站 150 积分
-- ✅ **零配置** — 第一次使用只需把鼠标移到头像上按回车
-- ✅ **窗口自适应** — WorkBuddy 窗口在任何位置/大小都能工作
-- ✅ **无需校准** — 不依赖固定坐标，OpenCV 自动检测签到按钮
-- ✅ **安全** — 只在本地操作，不联网不上传任何数据
+## 每日完整闭环
 
-## 工作原理
+1. WorkBuddy 没有运行时，脚本启动已安装的 WorkBuddy；已经运行时，脚本恢复并置前原窗口。
+2. 点击左下角账户，打开上拉抽屉。
+3. 读取领取前积分余额，只点击账户抽屉内的“立即领取”“领取礼物”或“领取积分”。
+4. 领取后等待“今日已领”或成功提示，并确认余额至少增加 100；失败会自动重试，默认最多 3 次。
+5. 写入结果 JSON、中文日志和成功/失败截图，并尝试发送 Windows 本地通知。
+6. 关闭账户抽屉，再通过正常窗口关闭 WorkBuddy；不强制结束进程。
 
-```
-┌─────────────┐    ┌────────────────┐    ┌──────────────────┐
-│ pyautogui   │    │ win32gui 找到  │    │ OpenCV 检测      │
-│ 识别头像    │ →  │ 窗口并置前    │ →  │ 侧边栏深色按钮  │ → 点击签到
-└─────────────┘    └────────────────┘    └──────────────────┘
-```
+如果当天已经领取，脚本识别“今日已领”后不会重复点击，也会完成抽屉和窗口收尾。
 
-1. **定位窗口** — `win32gui` 找到 WorkBuddy 窗口并激活
-2. **点击头像** — `pyautogui` 图像识别左下角头像，打开侧边栏
-3. **检测按钮** — 截屏后用 OpenCV 在左侧检测深色矩形按钮（"立即领取"）
-4. **点击签到** — 自动点击并保存结果截图
+## 当前界面验证
 
-## 安装
+在本机当前 WorkBuddy `v5.0.5` 上已验证：
 
-### 前置要求
+- 左下角账户入口可用；
+- 抽屉显示每日 100 通用积分；
+- 成功后按钮变为“今日已领”，余额由 `1624.67` 增加到 `1724.67`；
+- 真实闭环回放识别到“今日已领”，未重复点击，结果文件记录 `app_closed: true`，窗口已消失；
+- 遇到“升级”“立即升级”“重启升级”“下载更新”“安装更新”等提示时，只记录并跳过，不会点击升级或重启。
 
-- Windows 10+
-- Python 3.8+
-- WorkBuddy 已安装并登录
+## 手动运行
 
-### 下载
+推荐使用 WorkBuddy 自带 Python：
 
-```bash
-git clone https://github.com/shinesu/WorkBuddy-Checkin.git
-cd WorkBuddy-Checkin
+```powershell
+& "$env:USERPROFILE\.workbuddy\binaries\python\versions\3.13.12\python.exe" .\checkin.py
 ```
 
-或者直接下载 [checkin.py](checkin.py) 单个文件。
+只扫描当前界面、不点击账户、领取或升级控件：
 
-### 依赖
-
-运行脚本时会**自动安装**依赖，无需手动操作：
-
-- `pyautogui` — 屏幕截图与鼠标控制
-- `pywin32` — Windows 窗口管理
-- `opencv-python-headless` — 按钮检测
-- `pillow` — 图像处理
-- `numpy` — 数值计算
-
-## 使用
-
-### 首次使用 — 配置头像
-
-```bash
-python checkin.py --setup
+```powershell
+& "$env:USERPROFILE\.workbuddy\binaries\python\versions\3.13.12\python.exe" .\checkin.py --inspect
 ```
 
-按提示操作：
+忽略本地日期状态重新运行一次：
 
-1. 将鼠标移到 WorkBuddy 左下角**头像**上 → 按 Enter
-2. 脚本自动点击头像展开侧边栏
-3. 将鼠标移到**签到按钮**（"立即领取"或"今日已领"）中央 → 按 Enter
-4. 配置完成！
-
-### 每日签到
-
-```bash
-python checkin.py
+```powershell
+& "$env:USERPROFILE\.workbuddy\binaries\python\versions\3.13.12\python.exe" .\checkin.py --force
 ```
 
-脚本会自动：
-- ✅ 找到 WorkBuddy 窗口
-- ✅ 点击头像打开侧边栏
-- ✅ 检测并点击签到按钮
-- ✅ 保存结果截图
+`--force` 仍然不会点击已经显示“今日已领”的按钮。调试时可以使用 `--keep-app-open` 保持程序打开；每日任务不使用这个参数。
 
-### 配置参数
+## 安装每日自动任务
 
-<!-- prettier-ignore-start -->
-<!-- markdownlint-disable -->
-配置文件 `config.json` 可手动调整：
-```json
-{
-  "confidence": 0.75,        // 头像识别置信度 (0-1)
-  "dark_threshold": 60,      // 按钮深色阈值 (0-255)
-  "btn_min_area": 800,       // 按钮最小面积
-  "btn_max_area": 30000,     // 按钮最大面积
-  "btn_min_ratio": 1.5,      // 按钮最小宽高比
-  "btn_max_ratio": 5.0,      // 按钮最大宽高比
-  "sidebar_ratio": 0.5,      // 侧边栏占屏幕宽度比例
-  "btn_y_max_ratio": 0.6     // 按钮最大 Y 位置比例
-}
-```
-<!-- markdownlint-enable -->
-<!-- prettier-ignore-end -->
+在脚本目录执行：
 
-## 常见问题
-
-### Q: 脚本找不到头像？
-运行 `python checkin.py --setup` 重新截取头像。确保 WorkBuddy 窗口可见，头像在屏幕上。
-
-### Q: 找不到签到按钮？
-- 确保侧边栏已展开（头像已点击）
-- 尝试降低 `config.json` 中的 `dark_threshold`（如改为 50）
-- 或降低 `btn_min_area`（如改为 500）
-
-### Q: 窗口在右侧屏幕？
-修改 `config.json` 中 `sidebar_ratio` 为适合右侧的值。
-
-## 文件结构
-
-```
-WorkBuddy-Checkin/
-├── checkin.py        # 签到脚本
-├── config.json       # 用户配置（首次运行 --setup 自动生成）
-├── images/           # 参考图片（自动生成）
-│   ├── avatar.png    # 头像截图
-│   └── button_ref.png # 按钮参考图
-├── README.md
-└── LICENSE
+```powershell
+pwsh -ExecutionPolicy Bypass -File .\install_daily_task.ps1
 ```
 
-## 免责声明
+安装器会创建当前用户交互任务 `WorkBuddy 每日领取积分`，包含两个触发器：
 
-本脚本仅供学习交流使用。使用自动化工具可能违反 WorkBuddy 服务条款，请自行承担风险。
+- 当前用户登录后尝试一次；
+- 每天 09:00 尝试一次；如果电脑当时不可用，设置为在条件满足时启动。
 
-## License
+两个触发器共用日期状态和“同一时间只运行一个实例”设置，不会造成同一天重复领取。
 
-[MIT](LICENSE)
+查看任务：
+
+```powershell
+Get-ScheduledTask -TaskName 'WorkBuddy 每日领取积分'
+Get-ScheduledTask -TaskName 'WorkBuddy 每日领取积分' | Get-ScheduledTaskInfo
+```
+
+如需移除任务：
+
+```powershell
+Unregister-ScheduledTask -TaskName 'WorkBuddy 每日领取积分' -Confirm:$false
+```
+
+## 结果、异常和排查
+
+- `last_result.json`：最后一次完整结果，包含状态、领取前后余额、增量、尝试次数、截图路径、抽屉是否关闭、WorkBuddy 是否关闭和错误信息。
+- `logs`：按日期保存中文执行日志。
+- `logs\success_*.png`、`logs\failure_*.png`：成功或失败时的桌面证据截图。
+- 进程退出码为 `0` 表示已确认成功或当天已领，退出码为 `1` 表示没有确认成功；计划任务中可用 `LastTaskResult` 检查。
+- 未登录、窗口加载超时、控件改版、网络业务失败等情况不会输入账号密码；脚本会记录失败原因并重试，最终把失败状态和截图留下。
+- 脚本不会自动升级 WorkBuddy，也不会点击升级、检查更新或重启升级入口。
