@@ -1,137 +1,74 @@
-# WorkBuddy 每日自动签到
+# WorkBuddy 每日领取积分脚本
 
-> WorkBuddy "Buddy 加油站" 每日自动领取 150 积分。图像识别 + OpenCV 自动化，零配置。
+这个版本以 GitHub 项目 [WorkBuddy-Checkin](https://github.com/xu17100100-sudo/WorkBuddy-Checkin) 的流程为基础，针对当前 WorkBuddy 界面重新验证并改写。
 
-[![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D4)]()
+## 当前验证结果
 
-## 功能
+- 当前 WorkBuddy 界面版本显示为 `v5.0.5`。
+- 点击左下角账户“徐宏达”后，出现账户上拉抽屉。
+- 抽屉中显示“每日可领 100 通用积分”。
+- 实测点击后出现“领取成功！获得 100 Credits”，余额增加 100，按钮变为禁用的“今日已领”。
+- 检测到新版本提示时，脚本只记录并跳过，不会点击“更新日志”“升级”或“重启升级”。
 
-- ✅ **每日自动签到** — 自动领取 Buddy 加油站 150 积分
-- ✅ **零配置** — 第一次使用只需把鼠标移到头像上按回车
-- ✅ **窗口自适应** — WorkBuddy 窗口在任何位置/大小都能工作
-- ✅ **无需校准** — 不依赖固定坐标，OpenCV 自动检测签到按钮
-- ✅ **安全** — 只在本地操作，不联网不上传任何数据
+## 和旧脚本的主要区别
 
-## 工作原理
+旧脚本依赖头像图片、固定比例和 OpenCV 深色矩形检测。新版优先使用 Windows UI Automation：
 
-```
-┌─────────────┐    ┌────────────────┐    ┌──────────────────┐
-│ pyautogui   │    │ win32gui 找到  │    │ OpenCV 检测      │
-│ 识别头像    │ →  │ 窗口并置前    │ →  │ 侧边栏深色按钮  │ → 点击签到
-└─────────────┘    └────────────────┘    └──────────────────┘
-```
+1. 通过窗口标题找到 WorkBuddy，不依赖窗口固定位置。
+2. 通过底部 `MenuItem` 找到账户，不依赖姓名文字和固定坐标。
+3. 账户抽屉内的领取按钮必须位于 `Menu` 容器中，避免误点页面底部同名卡片。
+4. 领取完成后必须看到“今日已领”或成功提示才记为成功。
+5. 本地日期状态文件防止同一天多次登录时重复运行。
 
-1. **定位窗口** — `win32gui` 找到 WorkBuddy 窗口并激活
-2. **点击头像** — `pyautogui` 图像识别左下角头像，打开侧边栏
-3. **检测按钮** — 截屏后用 OpenCV 在左侧检测深色矩形按钮（"立即领取"）
-4. **点击签到** — 自动点击并保存结果截图
+## 手动运行
 
-## 安装
+推荐使用 WorkBuddy 自带 Python：
 
-### 前置要求
-
-- Windows 10+
-- Python 3.8+
-- WorkBuddy 已安装并登录
-
-### 下载
-
-```bash
-git clone https://github.com/shinesu/WorkBuddy-Checkin.git
-cd WorkBuddy-Checkin
+```powershell
+& "$env:USERPROFILE\.workbuddy\binaries\python\versions\3.13.12\python.exe" .\checkin.py
 ```
 
-或者直接下载 [checkin.py](checkin.py) 单个文件。
+只扫描当前界面、不点击任何控件：
 
-### 依赖
-
-运行脚本时会**自动安装**依赖，无需手动操作：
-
-- `pyautogui` — 屏幕截图与鼠标控制
-- `pywin32` — Windows 窗口管理
-- `opencv-python-headless` — 按钮检测
-- `pillow` — 图像处理
-- `numpy` — 数值计算
-
-## 使用
-
-### 首次使用 — 配置头像
-
-```bash
-python checkin.py --setup
+```powershell
+& "$env:USERPROFILE\.workbuddy\binaries\python\versions\3.13.12\python.exe" .\checkin.py --inspect
 ```
 
-按提示操作：
+需要忽略本地日期状态重新检查时：
 
-1. 将鼠标移到 WorkBuddy 左下角**头像**上 → 按 Enter
-2. 脚本自动点击头像展开侧边栏
-3. 将鼠标移到**签到按钮**（"立即领取"或"今日已领"）中央 → 按 Enter
-4. 配置完成！
-
-### 每日签到
-
-```bash
-python checkin.py
+```powershell
+& "$env:USERPROFILE\.workbuddy\binaries\python\versions\3.13.12\python.exe" .\checkin.py --force
 ```
 
-脚本会自动：
-- ✅ 找到 WorkBuddy 窗口
-- ✅ 点击头像打开侧边栏
-- ✅ 检测并点击签到按钮
-- ✅ 保存结果截图
+`--force` 仍然不会点击已经是“今日已领”的禁用按钮。
 
-### 配置参数
+## 安装登录后每日任务
 
-<!-- prettier-ignore-start -->
-<!-- markdownlint-disable -->
-配置文件 `config.json` 可手动调整：
-```json
-{
-  "confidence": 0.75,        // 头像识别置信度 (0-1)
-  "dark_threshold": 60,      // 按钮深色阈值 (0-255)
-  "btn_min_area": 800,       // 按钮最小面积
-  "btn_max_area": 30000,     // 按钮最大面积
-  "btn_min_ratio": 1.5,      // 按钮最小宽高比
-  "btn_max_ratio": 5.0,      // 按钮最大宽高比
-  "sidebar_ratio": 0.5,      // 侧边栏占屏幕宽度比例
-  "btn_y_max_ratio": 0.6     // 按钮最大 Y 位置比例
-}
-```
-<!-- markdownlint-enable -->
-<!-- prettier-ignore-end -->
+在本目录执行：
 
-## 常见问题
-
-### Q: 脚本找不到头像？
-运行 `python checkin.py --setup` 重新截取头像。确保 WorkBuddy 窗口可见，头像在屏幕上。
-
-### Q: 找不到签到按钮？
-- 确保侧边栏已展开（头像已点击）
-- 尝试降低 `config.json` 中的 `dark_threshold`（如改为 50）
-- 或降低 `btn_min_area`（如改为 500）
-
-### Q: 窗口在右侧屏幕？
-修改 `config.json` 中 `sidebar_ratio` 为适合右侧的值。
-
-## 文件结构
-
-```
-WorkBuddy-Checkin/
-├── checkin.py        # 签到脚本
-├── config.json       # 用户配置（首次运行 --setup 自动生成）
-├── images/           # 参考图片（自动生成）
-│   ├── avatar.png    # 头像截图
-│   └── button_ref.png # 按钮参考图
-├── README.md
-└── LICENSE
+```powershell
+pwsh -ExecutionPolicy Bypass -File .\install_daily_task.ps1
 ```
 
-## 免责声明
+任务名称为 `WorkBuddy 每日领取积分`，触发条件是当前用户登录。任务只启动 WorkBuddy 正常程序和领取脚本，不会启动更新安装包。
 
-本脚本仅供学习交流使用。使用自动化工具可能违反 WorkBuddy 服务条款，请自行承担风险。
+查看任务：
 
-## License
+```powershell
+Get-ScheduledTask -TaskName 'WorkBuddy 每日领取积分'
+```
 
-[MIT](LICENSE)
+如需移除任务：
+
+```powershell
+Unregister-ScheduledTask -TaskName 'WorkBuddy 每日领取积分' -Confirm:$false
+```
+
+## 日志与安全行为
+
+- 日志目录：`logs`。
+- 成功后默认保存本地结果截图。
+- 状态文件：`workbuddy_checkin_state.json`。
+- 未登录、窗口未加载或账户控件找不到时，脚本失败退出，不会尝试输入账号密码。
+- 任何包含“重启升级”“立即升级”“下载更新”“安装更新”的控件只记录，不点击。
+
