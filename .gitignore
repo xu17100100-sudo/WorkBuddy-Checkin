@@ -1,1 +1,5 @@
-__pycache__/\n*.py[cod]\nlast_result.json\nworkbuddy_checkin_state.json\nlogs/\n
+__pycache__/
+*.py[cod]
+last_result.json
+workbuddy_checkin_state.json
+logs/

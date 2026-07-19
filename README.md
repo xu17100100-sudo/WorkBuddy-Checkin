@@ -21,32 +21,32 @@
 
 ## 当前界面验证
 
-在本机当前 WorkBuddy `v5.0.5` 上已验证：
+在本机当前 WorkBuddy `v5.2.6` 上已重新验证：
 
 - 左下角账户入口可用；
-- 抽屉显示每日 100 通用积分；
-- 成功后按钮变为“今日已领”，余额由 `1624.67` 增加到 `1724.67`；
-- 真实闭环回放识别到“今日已领”，未重复点击，结果文件记录 `app_closed: true`，窗口已消失；
+- 新版“Buddy加油站”积分卡显示“立即领取”，领取前读取到“本期已领 2 天、累计 200 通用积分”；
+- 现场点击“立即领取”后积分卡从界面消失；新版界面未继续暴露领取后累计数值，脚本会把“入口消失且不再可领取”记录为次级完成证据，并避免重复点击；
+- 真实闭环回放识别到“今日已领”时不会重复点击，结果文件记录 `app_closed: true`，窗口已消失；
 - 遇到“升级”“立即升级”“重启升级”“下载更新”“安装更新”等提示时，只记录并跳过，不会点击升级或重启。
 
 ## 手动运行
 
-推荐使用 WorkBuddy 自带 Python：
+先运行安装脚本创建项目专用运行环境。日常任务只使用该环境，不再依赖 WorkBuddy 内置 Python；只有首次安装或手动修复依赖时才需要联网。
 
 ```powershell
-& "$env:USERPROFILE\.workbuddy\binaries\python\versions\3.13.12\python.exe" .\checkin.py
+& .\.venv\Scripts\python.exe .\checkin.py
 ```
 
 只扫描当前界面、不点击账户、领取或升级控件：
 
 ```powershell
-& "$env:USERPROFILE\.workbuddy\binaries\python\versions\3.13.12\python.exe" .\checkin.py --inspect
+& .\.venv\Scripts\python.exe .\checkin.py --inspect
 ```
 
 忽略本地日期状态重新运行一次：
 
 ```powershell
-& "$env:USERPROFILE\.workbuddy\binaries\python\versions\3.13.12\python.exe" .\checkin.py --force
+& .\.venv\Scripts\python.exe .\checkin.py --force
 ```
 
 `--force` 仍然不会点击已经显示“今日已领”的按钮。调试时可以使用 `--keep-app-open` 保持程序打开；每日任务不使用这个参数。

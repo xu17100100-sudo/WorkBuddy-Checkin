@@ -1,0 +1,5 @@
+pywinauto==0.6.9
+Pillow==11.3.0
+pywin32==311
+comtypes==1.4.11
+six==1.17.0
