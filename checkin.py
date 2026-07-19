@@ -18,26 +18,22 @@ WorkBuddy 每日积分领取最终闭环脚本。
 from __future__ import annotations
 
 import argparse
+import ctypes
 import json
 import os
 import re
 import subprocess
 import sys
 import time
+from ctypes import wintypes
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
 
-try:
-    from pywinauto import Desktop, mouse
-except ImportError as exc:
-    print(
-        "缺少 pywinauto。请使用 WorkBuddy 自带 Python 运行本脚本，或先安装 pywinauto。",
-        file=sys.stderr,
-    )
-    raise SystemExit(2) from exc
+Desktop: Any = None
+mouse: Any = None
 
 
 脚本目录 = Path(__file__).resolve().parent
@@ -57,10 +53,29 @@ except ImportError as exc:
 升级危险文字 = ("升级", "检查更新", "重启升级", "立即升级", "下载更新", "安装更新")
 系统菜单文字 = {"WorkBuddy WorkBuddy", "编辑(E)", "窗口(W)", "帮助(H)"}
 余额表达式 = re.compile(r"积分余额\s*[:：]?\s*([0-9][0-9,]*(?:\.[0-9]+)?)")
+积分卡进度表达式 = re.compile(
+    r"本期已领\s*(\d+)\s*天.*?累计\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*通用积分",
+    re.S,
+)
 
 
 class 领取异常(RuntimeError):
     """领取流程无法安全完成。"""
+
+
+def 确保自动化依赖() -> None:
+    """在写入运行日志后再加载 UI Automation，避免缺少依赖时无声退出。"""
+    global Desktop, mouse
+    if Desktop is not None and mouse is not None:
+        return
+    try:
+        from pywinauto import Desktop as 桌面类, mouse as 鼠标模块
+    except ImportError as 异常:
+        raise 领取异常(
+            "缺少 pywinauto 自动化依赖。请重新运行 install_daily_task.ps1 修复项目运行环境。"
+        ) from 异常
+    Desktop = 桌面类
+    mouse = 鼠标模块
 
 
 @dataclass
@@ -152,6 +167,60 @@ def 包含祖先菜单(控件: Any) -> bool:
     return False
 
 
+def 新版积分卡区域(窗口: Any) -> Any:
+    """定位同时含 Buddy 加油站、每日可领和通用积分的新版每日积分卡。"""
+    关键控件 = []
+    for 控件 in 可见控件(窗口):
+        文字 = 控件文字(控件)
+        类型 = 控件类型(控件)
+        矩形 = 控件矩形(控件)
+        if not 矩形 or 类型 in {"Document", "Pane", "Window"} or len(文字) > 160:
+            continue
+        if (
+            "Buddy加油站" in 文字
+            or "每日可领" in 文字
+            or re.search(r"\d+\s*通用积分", 文字)
+        ):
+            关键控件.append(矩形)
+    if len(关键控件) < 3:
+        return None
+    左 = min(矩形.left for 矩形 in 关键控件)
+    上 = min(矩形.top for 矩形 in 关键控件)
+    右 = max(矩形.right for 矩形 in 关键控件)
+    下 = max(矩形.bottom for 矩形 in 关键控件)
+    return 左, 上, 右, 下
+
+
+def 找到新版积分卡领取按钮(窗口: Any) -> tuple[Any, str] | tuple[None, str]:
+    """只接受紧邻新版每日积分卡的领取按钮，避免点击其他同名入口。"""
+    区域 = 新版积分卡区域(窗口)
+    if 区域 is None:
+        return None, ""
+    左, 上, 右, 下 = 区域
+    候选 = []
+    for 控件 in 可见控件(窗口, control_type="Button"):
+        文字 = 控件文字(控件)
+        类型 = 领取按钮类型(文字)
+        矩形 = 控件矩形(控件)
+        if not 类型 or not 矩形:
+            continue
+        横向相邻 = 矩形.right >= 左 - 90 and 矩形.left <= 右 + 90
+        纵向相邻 = 矩形.top >= 上 - 30 and 矩形.top <= 下 + 140
+        if not (横向相邻 and 纵向相邻):
+            continue
+        try:
+            可用 = 控件.is_enabled()
+        except Exception:
+            可用 = False
+        优先级 = {"就绪": 3, "进行中": 2, "完成": 1}[类型]
+        候选.append((优先级, 可用, 控件, 类型))
+    if not 候选:
+        return None, ""
+    候选.sort(key=lambda 项: (项[0], 项[1]), reverse=True)
+    _, _, 控件, 类型 = 候选[0]
+    return 控件, 类型
+
+
 def 等待(条件: Callable[[], Any], 超时: float, 间隔: float = 0.35) -> Any:
     """轮询条件，兼容 WorkBuddy 页面异步刷新。"""
     截止 = time.monotonic() + 超时
@@ -169,14 +238,40 @@ def 等待(条件: Callable[[], Any], 超时: float, 间隔: float = 0.35) -> An
     return None
 
 
+def 进程可执行文件名(进程ID: int) -> str:
+    """读取窗口所属进程名，避免把控制台标题中的 WorkBuddy 误判为主程序。"""
+    查询权限 = 0x1000  # PROCESS_QUERY_LIMITED_INFORMATION
+    句柄 = ctypes.windll.kernel32.OpenProcess(查询权限, False, 进程ID)
+    if not 句柄:
+        return ""
+    try:
+        缓冲区 = ctypes.create_unicode_buffer(32768)
+        长度 = wintypes.DWORD(len(缓冲区))
+        成功 = ctypes.windll.kernel32.QueryFullProcessImageNameW(
+            句柄, 0, 缓冲区, ctypes.byref(长度)
+        )
+        return Path(缓冲区.value).name.lower() if 成功 else ""
+    except Exception:
+        return ""
+    finally:
+        ctypes.windll.kernel32.CloseHandle(句柄)
+
+
 def 找到_workbuddy_window() -> Any:
     """从当前桌面返回最大的可见 WorkBuddy 窗口。"""
+    确保自动化依赖()
     try:
         桌面 = Desktop(backend="uia")
         候选 = []
         for 窗口 in 桌面.windows():
             标题 = 控件文字(窗口)
-            if "workbuddy" not in 标题.lower() or "uninstall" in 标题.lower():
+            if "uninstall" in 标题.lower():
+                continue
+            try:
+                进程ID = int(窗口.element_info.process_id)
+            except Exception:
+                continue
+            if 进程可执行文件名(进程ID) != 默认程序路径.name.lower():
                 continue
             try:
                 if not 窗口.is_visible():
@@ -315,7 +410,10 @@ def 领取按钮类型(文字: str) -> str:
 
 
 def 找到账户抽屉领取按钮(窗口: Any) -> tuple[Any, str] | tuple[None, str]:
-    """只接受账户 Menu 内的领取按钮，避免误点页面底部同名卡片。"""
+    """优先处理新版每日积分卡，旧版仍只接受账户 Menu 内的领取按钮。"""
+    新版按钮, 新版类型 = 找到新版积分卡领取按钮(窗口)
+    if 新版按钮 is not None:
+        return 新版按钮, 新版类型
     候选 = []
     for 控件 in 可见控件(窗口, control_type="Button"):
         文字 = 控件文字(控件)
@@ -389,6 +487,30 @@ def 读取积分余额(窗口: Any) -> Optional[float]:
     return None
 
 
+def 读取新版积分卡进度(窗口: Any) -> Optional[tuple[int, float]]:
+    """读取新版积分卡的已领天数和累计积分，用于确认本次确实增加 100 积分。"""
+    if 新版积分卡区域(窗口) is None:
+        return None
+    try:
+        候选文字 = [窗口.window_text()]
+    except Exception:
+        候选文字 = []
+    候选文字.extend(
+        控件文字(控件)
+        for 控件 in 可见控件(窗口)
+        if "本期已领" in 控件文字(控件) and "累计" in 控件文字(控件)
+    )
+    for 页面文字 in 候选文字:
+        匹配 = 积分卡进度表达式.search(页面文字)
+        if not 匹配:
+            continue
+        try:
+            return int(匹配.group(1)), float(匹配.group(2).replace(",", ""))
+        except ValueError:
+            continue
+    return None
+
+
 def 等待积分余额(窗口: Any, 超时: float = 10) -> float:
     """等待账户余额从加载中变成可解析数字。"""
     余额 = 等待(lambda: 读取积分余额(获取_workbuddy_window(超时=3)), 超时, 0.5)
@@ -430,16 +552,51 @@ def 等待领取完成(余额前: float, 超时: float = 25) -> tuple[Any, float
     return 结果
 
 
+def 等待新版积分卡领取完成(
+    进度前: tuple[int, float], 超时: float = 25
+) -> tuple[Any, Optional[tuple[int, float]], Optional[float]]:
+    """确认新版积分卡的数值增长，或确认领取入口已连续消失。"""
+    天数前, 累计积分前 = 进度前
+    连续缺失次数 = 0
+
+    def 检查() -> Any:
+        nonlocal 连续缺失次数
+        窗口 = 获取_workbuddy_window(超时=3)
+        进度后 = 读取新版积分卡进度(窗口)
+        if 进度后 is None:
+            按钮, 类型 = 抽屉状态(窗口)
+            if 新版积分卡区域(窗口) is None or 按钮 is None or 类型 != "就绪":
+                连续缺失次数 += 1
+                if 连续缺失次数 >= 3:
+                    return 窗口, None, None
+            return None
+        连续缺失次数 = 0
+        天数后, 累计积分后 = 进度后
+        增量 = 累计积分后 - 累计积分前
+        if 天数后 >= 天数前 + 1 and 增量 >= 99.99:
+            return 窗口, 进度后, 增量
+        return None
+
+    结果 = 等待(检查, 超时=超时, 间隔=0.6)
+    if not 结果:
+        raise 领取异常(
+            f"新版积分卡未确认数值增加，也未确认领取入口消失："
+            f"领取前为第 {天数前} 天、累计 {累计积分前:.2f}"
+        )
+    return 结果
+
+
 def 领取每日积分(上下文: 运行上下文) -> dict[str, Any]:
     """领取一次并返回带余额证据的结果。"""
     当前窗口 = 打开账户抽屉(上下文.window)
     报告升级提示(当前窗口)
     按钮, 类型 = 抽屉状态(当前窗口)
     余额当前 = 读取积分余额(当前窗口)
+    积分卡进度当前 = 读取新版积分卡进度(当前窗口)
 
     if 类型 == "完成":
         记录("检测到“今日已领”，本次安全退出，不重复点击。")
-        return {
+        结果 = {
             "status": "今日已领取",
             "message": "界面已明确显示今日已领，未重复点击。",
             "balance_before": 余额当前,
@@ -447,9 +604,52 @@ def 领取每日积分(上下文: 运行上下文) -> dict[str, Any]:
             "balance_delta": 0.0,
             "verified_by_balance": False,
         }
+        if 积分卡进度当前 is not None:
+            天数, 累计积分 = 积分卡进度当前
+            结果.update(
+                {
+                    "card_days_before": 天数,
+                    "card_days_after": 天数,
+                    "card_points_before": 累计积分,
+                    "card_points_after": 累计积分,
+                    "verified_by_card": True,
+                }
+            )
+        return 结果
 
     if 类型 == "进行中":
         记录("检测到领取请求正在处理中，等待余额确认。")
+        if 积分卡进度当前 is not None:
+            _, 进度后, 增量 = 等待新版积分卡领取完成(积分卡进度当前)
+            天数前, 累计积分前 = 积分卡进度当前
+            if 进度后 is None:
+                return {
+                    "status": "成功",
+                    "message": "新版每日积分卡已连续消失，停止重试以避免重复领取。",
+                    "balance_before": None,
+                    "balance_after": None,
+                    "balance_delta": None,
+                    "verified_by_balance": False,
+                    "verified_by_card": False,
+                    "verified_by_card_visibility": True,
+                    "card_days_before": 天数前,
+                    "card_points_before": 累计积分前,
+                }
+            天数后, 累计积分后 = 进度后
+            return {
+                "status": "成功",
+                "message": "已确认新版积分卡的已领天数和累计积分分别增加。",
+                "balance_before": None,
+                "balance_after": None,
+                "balance_delta": None,
+                "verified_by_balance": False,
+                "verified_by_card": True,
+                "card_days_before": 天数前,
+                "card_days_after": 天数后,
+                "card_points_before": 累计积分前,
+                "card_points_after": 累计积分后,
+                "card_points_delta": 增量,
+            }
         if 余额当前 is None:
             raise 领取异常("领取请求处理中，但无法读取领取前积分余额。")
         _, 余额后, 增量 = 等待领取完成(余额当前)
@@ -463,7 +663,54 @@ def 领取每日积分(上下文: 运行上下文) -> dict[str, Any]:
         }
 
     if 类型 != "就绪" or 按钮 is None:
-        raise 领取异常("账户抽屉内没有可安全点击的领取按钮。")
+        raise 领取异常("未找到可安全点击的每日积分领取按钮。")
+    if 积分卡进度当前 is not None:
+        天数前, 累计积分前 = 积分卡进度当前
+        try:
+            if not 按钮.is_enabled():
+                raise 领取异常(f"新版积分卡领取按钮当前不可用：{控件文字(按钮)}")
+            记录(
+                f"点击新版积分卡领取按钮：{控件文字(按钮)}；"
+                f"领取前第 {天数前} 天、累计 {累计积分前:.2f} 积分。"
+            )
+            按钮.click_input()
+        except 领取异常:
+            raise
+        except Exception as 异常:
+            raise 领取异常(f"点击新版积分卡领取按钮失败：{异常}") from 异常
+        _, 进度后, 增量 = 等待新版积分卡领取完成(积分卡进度当前)
+        if 进度后 is None:
+            return {
+                "status": "成功",
+                "message": "新版每日积分卡已连续消失，按领取入口已消耗处理并停止重试。",
+                "balance_before": None,
+                "balance_after": None,
+                "balance_delta": None,
+                "verified_by_balance": False,
+                "verified_by_card": False,
+                "verified_by_card_visibility": True,
+                "card_days_before": 天数前,
+                "card_points_before": 累计积分前,
+            }
+        天数后, 累计积分后 = 进度后
+        记录(
+            f"新版积分卡领取成功：已领天数 {天数前}->{天数后}，"
+            f"累计积分 {累计积分前:.2f}->{累计积分后:.2f}。"
+        )
+        return {
+            "status": "成功",
+            "message": "已确认新版积分卡已领天数增加且累计积分增加 100。",
+            "balance_before": None,
+            "balance_after": None,
+            "balance_delta": None,
+            "verified_by_balance": False,
+            "verified_by_card": True,
+            "card_days_before": 天数前,
+            "card_days_after": 天数后,
+            "card_points_before": 累计积分前,
+            "card_points_after": 累计积分后,
+            "card_points_delta": 增量,
+        }
     if 余额当前 is None:
         余额当前 = 等待积分余额(当前窗口)
 
@@ -493,6 +740,8 @@ def 关闭账户抽屉() -> bool:
     """用同一个账户入口关闭抽屉；找不到时不触碰其他按钮。"""
     try:
         窗口 = 获取_workbuddy_window(超时=5)
+        if 新版积分卡区域(窗口) is not None:
+            return True
         if not 账户抽屉已打开(窗口):
             return True
         账户 = 找到账户控件(窗口)
